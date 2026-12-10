@@ -4,7 +4,7 @@ import {
 } from "./worldbook_api.js"; // 🟢 引入 updateSummaryContent
 
 import { getSmartCollectionId, escapeHtml } from "./utils.js";
-import { RegexListComponent, getRegexModalHTML } from "./regex_ui.js";
+import { RegexListComponent } from "./regex_ui.js";
 import {
   renderStrategyTable,
   renderPromptList,
@@ -300,16 +300,6 @@ function renderMainUI(container, settings, ragFiles, currentChatId) {
         
         /* 正则列表样式 (Row模式) */
         .anima-regex-item.is-row { background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.05); border-radius: 4px; padding: 8px; margin-bottom: 5px; }
-        select.anima-select.edit-type {
-            height: 30px !important;        /* 设定合适的固定高度 */
-            min-height: 30px !important;
-            line-height: 28px !important;   /* 核心：行高 = 高度减去上下边框(通常2px)，实现垂直居中 */
-            padding-top: 0 !important;      /* 抹除 ST 原生可能带来的畸形顶部 Padding */
-            padding-bottom: 0 !important;   /* 抹除 ST 原生可能带来的畸形底部 Padding */
-            padding-left: 8px !important;   /* 保持左侧呼吸感 */
-            box-sizing: border-box !important;
-            vertical-align: middle !important;
-        }
         /* 历史记录/向量状态样式 */
         .anima-history-entry { margin-bottom: 5px; border: 1px solid #444; border-radius: 4px; background: rgba(0,0,0,0.2); }
         .anima-history-header { padding: 8px 10px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
@@ -447,12 +437,11 @@ function renderMainUI(container, settings, ragFiles, currentChatId) {
                     <div id="anima-rag-modal-body" class="anima-modal-body"></div>
                  </div>
             </div>
-            ${getRegexModalHTML()}
-            
+
            <div class="anima-setting-group">
             <h2 class="anima-title"><i class="fa-solid fa-filter"></i>向量检索内容</h2>
             <div class="anima-card">
-                <div class="anima-flex-row" style="align-items: flex-start;">
+                <div class="anima-flex-row anima-regex-header" style="align-items: flex-start;">
                     <div class="anima-label-group">
                         <span class="anima-label-text">正则清洗</span>
                         <span class="anima-desc-inline">在向量化之前清洗文本</span>
@@ -861,31 +850,8 @@ function bindRagEvents(settings) {
     $("#anima-rag-modal").addClass("hidden"),
   );
 
-  // 关闭 Regex 弹窗
-  $container.find(".anima-close-regex-modal").on("click", () => {
-    $container.find("#anima-regex-input-modal").addClass("hidden");
-  });
-
-  // --- 正则事件 ---
-  $("#rag_btn_open_regex_modal").on("click", () => {
-    // 使用 $container.find 确保清空的是当前页面的输入框
-    $container.find("#anima_new_regex_str").val("");
-    $container.find("#anima_new_regex_type").val("extract");
-    $container.find("#anima-regex-input-modal").removeClass("hidden");
-  });
-
-  $container.find("#anima_btn_confirm_add_regex").on("click", () => {
-    const str = $container.find("#anima_new_regex_str").val().trim();
-    const type = $container.find("#anima_new_regex_type").val();
-
-    if (!str) return toastr.warning("正则不能为空");
-
-    // 使用组件添加
-    if (regexComponent) {
-      regexComponent.addRule(str, type);
-    }
-
-    $container.find("#anima-regex-input-modal").addClass("hidden");
+  $("#rag_btn_open_regex_modal").off("click").on("click", () => {
+    regexComponent.openAddModal();
   });
 
   // --- 提示词事件 ---

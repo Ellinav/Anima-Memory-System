@@ -1,6 +1,7 @@
 import {
   getStatusSettings,
   saveStatusSettings,
+  refreshStatusBeautification,
   DEFAULT_STATUS_SETTINGS,
   saveSettingsToCharacterCard,
   scanChatForStatus,
@@ -15,6 +16,8 @@ import {
   renderAnimaTemplate,
   executeGCProcess,
   getTargetAIFloor,
+  cancelStatusTimer,
+  isPendingStoppedReply,
 } from "./status_logic.js";
 import { validateStatusData, createAutoNumberSchema } from "./status_zod.js";
 import {
@@ -25,7 +28,7 @@ import {
   createRenderContext,
   smartFixYaml,
 } from "./utils.js";
-import { RegexListComponent, getRegexModalHTML } from "./regex_ui.js";
+import { RegexListComponent } from "./regex_ui.js";
 import { openGCManagementModal } from "./status_gc_ui.js";
 // 全局变量缓存
 let currentSettings = null;
@@ -501,7 +504,7 @@ export function initStatusSettings() {
             <div class="anima-flex-row" style="align-items: center; margin-bottom: 10px;">
                 <div class="anima-label-group" style="flex: 1;">
                     <span class="anima-label-text">结束标签检测</span>
-                    <span class="anima-desc-inline">当主API回复包含此字符串时，视为回复完整。留空则默认检测结束。</span>
+                    <span class="anima-desc-inline">回复末尾匹配此标签时，视为回复完整。多个用逗号分隔，留空使用默认检测。</span>
                 </div>
                 <div style="flex: 1;">
                     <input type="text" id="status_stop_sequence" class="anima-input" 
@@ -518,6 +521,17 @@ export function initStatusSettings() {
                     <input type="checkbox" id="status_panel_enabled" ${updateSettings.panel_enabled ? "checked" : ""}>
                     <span class="anima-slider round"></span>
                 </label>
+            </div>
+
+            <div class="anima-flex-row" style="align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 15px;">
+                <div class="anima-label-group" style="flex: 1 1 180px;">
+                    <label class="anima-label-text" for="status_update_mode">面板更新模式</label>
+                    <span class="anima-desc-inline">手动模式不弹倒计时，点击悬浮球才更新。自动截断时，请在上方填入截断标记。关闭面板后仍自动更新。</span>
+                </div>
+                <select id="status_update_mode" class="anima-select" style="flex: 1 1 200px; min-width: 0; max-width: 100%;" ${updateSettings.panel_enabled ? "" : "disabled"}>
+                    <option value="original" ${updateSettings.update_mode !== "manual" ? "selected" : ""}>原有模式</option>
+                    <option value="manual" ${updateSettings.update_mode === "manual" ? "selected" : ""}>仅悬浮球手动更新</option>
+                </select>
             </div>
 
             <div class="anima-flex-row" style="align-items: center; margin-bottom: 15px;">
@@ -648,7 +662,7 @@ export function initStatusSettings() {
         <div class="anima-card">
             
             <div style="margin-bottom: 20px;">
-                <div class="anima-flex-row" style="justify-content: space-between; margin-bottom: 10px; align-items: center;">
+                <div class="anima-flex-row anima-regex-header" style="justify-content: space-between; margin-bottom: 10px; align-items: center;">
                     <div class="anima-label-text"><i class="fa-solid fa-filter"></i> 上下文清洗正则</div>
                     <button id="btn-add-status-regex" class="anima-btn small secondary">
                         <i class="fa-solid fa-plus"></i> 添加
@@ -742,7 +756,7 @@ export function initStatusSettings() {
             <div class="anima-flex-row" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
                 <div class="anima-label-group">
                     <span class="anima-label-text">启用美化显示</span>
-                    <span class="anima-desc-inline">在上一轮回复末尾显示装饰性的状态栏</span>
+                    <span class="anima-desc-inline">在有状态数据的楼层末尾显示美化状态栏</span>
                 </div>
                 <label class="anima-switch">
                     <input type="checkbox" id="toggle_beautify_enabled" ${currentSettings.beautify_settings?.enabled ? "checked" : ""}>
@@ -751,6 +765,10 @@ export function initStatusSettings() {
             </div>
 
             <div id="beautify-editor-area" style="${currentSettings.beautify_settings?.enabled ? "" : "display:none;"}; border-top: 1px solid var(--anima-border); padding-top: 10px; margin-top: 10px;">
+                <div class="anima-label-group" style="margin-bottom: 12px;">
+                    <span class="anima-label-text">状态栏渲染深度</span>
+                    <span class="anima-desc-inline">沿用酒馆助手「渲染优化」里的深度。只渲染最近 N 楼的状态栏（含用户楼层），0 为不限。</span>
+                </div>
                 
                 <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-bottom: 8px;">
                     <span class="anima-desc-inline">支持 HTML/CSS。使用 <code>{{status}}</code> 引用。</span>
@@ -941,76 +959,11 @@ function initStatusRegexModule() {
   );
   regexComponent.render();
 
-  // ============================================================
-  // 4. 【核心修改】模态框隔离逻辑
-  // ============================================================
-
-  // 定义一套 Status 页面专用的 ID
-  const modalId = "anima-regex-input-modal-status";
-  const inputTypeId = "anima_new_regex_type_status";
-  const inputStrId = "anima_new_regex_str_status";
-  const btnConfirmId = "anima_btn_confirm_add_regex_status";
-  const btnCloseClass = "anima-close-regex-modal-status";
-
-  // 检查是否已存在，不存在则创建
-  if ($("#" + modalId).length === 0) {
-    // 获取原始 HTML 模板
-    let html = getRegexModalHTML();
-
-    // 暴力替换 ID，生成独立副本
-    html = html.replace('id="anima-regex-input-modal"', `id="${modalId}"`);
-    html = html.replace('id="anima_new_regex_type"', `id="${inputTypeId}"`);
-    html = html.replace('id="anima_new_regex_str"', `id="${inputStrId}"`);
-    html = html.replace(
-      'id="anima_btn_confirm_add_regex"',
-      `id="${btnConfirmId}"`,
-    );
-    // 替换 Class 以便绑定关闭事件 (把原有的 class 替换掉或者追加)
-    html = html.replace(
-      'class="anima-close-regex-modal',
-      `class="${btnCloseClass} anima-close-regex-modal`,
-    );
-
-    $("body").append(html);
-
-    // 绑定关闭事件 (针对新 ID)
-    $(`#${modalId}, .${btnCloseClass}`).on("click", function (e) {
-      if (e.target === this || $(e.target).hasClass(btnCloseClass)) {
-        $(`#${modalId}`).removeClass("active").addClass("hidden");
-      }
-    });
-  }
-
-  // 5. 绑定“添加规则”按钮 (指向新的模态框 ID)
-  $("#btn-add-status-regex")
-    .off("click")
-    .on("click", () => {
-      const $modal = $(`#${modalId}`);
-      $modal.removeClass("hidden").addClass("active");
-
-      // 绑定确认按钮 (指向新的 Input ID)
-      $(`#${btnConfirmId}`)
-        .off("click")
-        .on("click", () => {
-          const type = $(`#${inputTypeId}`).val();
-          const regexStr = $(`#${inputStrId}`).val();
-          if (regexStr) {
-            regexComponent.addRule(regexStr, type);
-            $modal.removeClass("active").addClass("hidden");
-            $(`#${inputStrId}`).val("");
-          }
-        });
-    });
-}
-
-function bindRegexModalEvents() {
-  // 通用关闭 (点击背景)
-  $("#anima-regex-input-modal").on("click", function (e) {
-    if (e.target === this) {
-      $(this).removeClass("active").addClass("hidden");
-    }
+  $("#btn-add-status-regex").off("click").on("click", () => {
+    regexComponent.openAddModal();
   });
 }
+
 // ==========================================
 // 逻辑模块 0: 总开关
 // ==========================================
@@ -1104,6 +1057,7 @@ export function refreshStatusPanel() {
         });
 
         const hasOwnData =
+          !isPendingStoppedReply(targetAiMsg) &&
           currentVars &&
           currentVars.anima_data &&
           Object.keys(currentVars.anima_data).length > 0;
@@ -1787,26 +1741,6 @@ function initBeautifyModule() {
     }
   }
 
-  async function refreshBeautifiedMessages() {
-    const context = SillyTavern.getContext();
-    const chat = context.chat || [];
-    const targets = chat
-      .filter(
-        (msg) =>
-          typeof msg.message === "string" &&
-          /{{ANIMA_STATUS::\d+}}/.test(msg.message),
-      )
-      .map((msg) => ({ message_id: msg.message_id }));
-
-    if (targets.length === 0) return;
-
-    if (window.TavernHelper?.setChatMessages) {
-      await window.TavernHelper.setChatMessages(targets);
-    } else if (context.reloadCurrentChat) {
-      await context.reloadCurrentChat();
-    }
-  }
-
   $toggle.on("change", async function () {
     const enabled = $(this).prop("checked");
     const previousEnabled = Boolean(currentSettings.beautify_settings?.enabled);
@@ -1827,7 +1761,7 @@ function initBeautifyModule() {
       return;
     }
 
-    await refreshBeautifiedMessages();
+    await refreshStatusBeautification(enabled);
   });
 
   $("#btn-save-beautify-card").on("click", async () => {
@@ -3666,6 +3600,8 @@ function initUpdateManagementModule() {
   // 2. 开关逻辑：保持即时生效（因为涉及到 UI 刷新）
   $("#status_panel_enabled").on("change", function () {
     settings.panel_enabled = $(this).prop("checked");
+    $("#status_update_mode").prop("disabled", !settings.panel_enabled);
+    if (settings.panel_enabled && settings.update_mode === "manual") cancelStatusTimer(true);
 
     // 开关还是建议即时保存，防止用户点了开关没点保存按钮导致 UI 和数据不一致
     saveStatusSettings(currentSettings);
@@ -3677,6 +3613,13 @@ function initUpdateManagementModule() {
       const statusText = settings.panel_enabled ? "启用" : "禁用";
       toastr.info(`状态更新面板已${statusText}`);
     }
+  });
+
+  $("#status_update_mode").on("change", function () {
+    settings.update_mode = $(this).val() === "manual" ? "manual" : "original";
+    if (settings.panel_enabled && settings.update_mode === "manual") cancelStatusTimer(true);
+    saveStatusSettings(currentSettings);
+    refreshStatusPanel();
   });
 
   // 3. 【新增】绑定保存按钮

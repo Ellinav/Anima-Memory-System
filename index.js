@@ -353,11 +353,8 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
       let isGenerationActive = false;
       let preSwipeContent = null;
       const triggerAutomationCheck = (source, customDelay = 1000) => {
-        const settings = getSummarySettings();
-        if (!settings || !settings.auto_run) return;
-
-        // 🟢 2. 新增：如果正在生成中，直接无视所有渲染事件！
-        // 这样即便 user_message_rendered 晚于 generation_started 触发，也会被这里拦截
+        // 先做廉价的状态判断：生成中/总结中不再读取并补全 summary 配置。
+        // 这让渲染事件在生成期间走最轻的路径（无 getContext/设置补全开销）。
         if (isGenerationActive) {
           console.log(
             `[Anima] 🔒 生成进行中，忽略来自 ${source} 的自动化请求。`,
@@ -369,6 +366,9 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
           // console.log(`[Anima] Ignored ${source}: Task already running.`);
           return;
         }
+
+        const settings = getSummarySettings();
+        if (!settings || !settings.auto_run) return;
 
         if (debounceTimer) clearTimeout(debounceTimer);
 
@@ -1275,18 +1275,25 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
     menu.appendChild(container);
   }
 
+  // 缓存"自动探测成功"的插件根目录，避免每次加载依赖都遍历全部 <script>。
+  // 探测失败时仍每次重试，保持原有回退行为。
+  let cachedExtensionBasePath = null;
+
   /**
    * 获取当前插件的根目录路径
    * 基于 document.currentScript (如果同步加载) 或推断
    */
   function getExtensionBasePath() {
+    if (cachedExtensionBasePath) return cachedExtensionBasePath;
+
     // 1. 尝试在已加载的脚本中查找包含当前插件名的路径
     const scripts = document.querySelectorAll("script");
     const targetFolder = "Anima-Memory-System"; // <--- 这里必须匹配你的文件夹名
 
     for (const script of scripts) {
       if (script.src && script.src.includes(`/${targetFolder}/index.js`)) {
-        return script.src.replace("/index.js", "/");
+        cachedExtensionBasePath = script.src.replace("/index.js", "/");
+        return cachedExtensionBasePath;
       }
     }
 
@@ -1327,19 +1334,23 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
   async function startAnima() {
     console.log("[Anima] 正在启动...");
 
-    // 1. 加载依赖库
+    // 1. 加载依赖库（js-yaml 与 zod 相互独立，并行拉取以缩短启动等待）
     // 只有当 window 对象上没有这些库时才加载
+    const dependencyLoads = [];
     if (typeof window.jsyaml === "undefined") {
-      await loadLocalLibrary("lib/js-yaml.min.js");
+      dependencyLoads.push(loadLocalLibrary("lib/js-yaml.min.js"));
     } else {
       console.log("[Anima] js-yaml 已存在，跳过加载。");
     }
 
     if (typeof window.z === "undefined") {
-      await loadLocalLibrary("lib/zod.min.js");
+      dependencyLoads.push(loadLocalLibrary("lib/zod.min.js"));
     } else {
       console.log("[Anima] Zod 已存在，跳过加载。");
     }
+
+    // loadLocalLibrary 在 404 时也 resolve，因此这里不会因单个依赖失败而中断
+    await Promise.all(dependencyLoads);
 
     // 2. 初始化插件
     initPlugin();

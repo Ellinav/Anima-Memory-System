@@ -353,11 +353,8 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
       let isGenerationActive = false;
       let preSwipeContent = null;
       const triggerAutomationCheck = (source, customDelay = 1000) => {
-        const settings = getSummarySettings();
-        if (!settings || !settings.auto_run) return;
-
-        // 🟢 2. 新增：如果正在生成中，直接无视所有渲染事件！
-        // 这样即便 user_message_rendered 晚于 generation_started 触发，也会被这里拦截
+        // 先做廉价的状态判断：生成中/总结中不再读取并补全 summary 配置。
+        // 这让渲染事件在生成期间走最轻的路径（无 getContext/设置补全开销）。
         if (isGenerationActive) {
           console.log(
             `[Anima] 🔒 生成进行中，忽略来自 ${source} 的自动化请求。`,
@@ -370,6 +367,9 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
           return;
         }
 
+        const settings = getSummarySettings();
+        if (!settings || !settings.auto_run) return;
+
         if (debounceTimer) clearTimeout(debounceTimer);
 
         debounceTimer = setTimeout(() => {
@@ -380,13 +380,22 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
         }, customDelay);
       };
 
+      let chatGeneration = 0;
+      let initialSummaryTimer;
+      let initCheckInterval;
       // --- 聊天切换事件 ---
       context.eventSource.on("chat_id_changed", async (chatId) => {
+        const generation = ++chatGeneration;
+        const isCurrent = () => generation === chatGeneration;
+        clearTimeout(debounceTimer);
+        clearTimeout(initialSummaryTimer);
+        clearInterval(initCheckInterval);
         console.log("[Anima] Chat Changed to:", chatId || "None (Closed)");
         isGreetingSyncPending = true;
         // 1. 既然聊天变了（无论是换人还是关闭），RAG 缓存和配置必须“全量刷新”
         try {
           await clearRagEntry();
+          if (!isCurrent()) return;
           await clearKnowledgeEntry();
         } catch (e) {
           console.warn(
@@ -395,6 +404,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
           );
         }
 
+        if (!isCurrent()) return;
         clearLastRetrievalResult();
         initRagSettings();
 
@@ -473,6 +483,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
           } catch (e) {
             console.error("[Anima] ❌ 自动预设注入异常:", e);
           }
+          if (!isCurrent()) return;
 
           try {
             const context = SillyTavern.getContext();
@@ -556,6 +567,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
           } catch (e) {
             console.error("[Anima] ❌ GC 预设自动注入异常:", e);
           }
+          if (!isCurrent()) return;
 
           try {
             const context = SillyTavern.getContext();
@@ -614,6 +626,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
           } catch (e) {
             console.error("[Anima] ❌ RAG 策略自动注入异常:", e);
           }
+          if (!isCurrent()) return;
 
           try {
             const context = SillyTavern.getContext();
@@ -641,6 +654,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
                 await saveSettingsToCharacterCard("anima_beautify_template", {
                   template: finalTemplate,
                 });
+                if (!isCurrent()) return;
 
                 // 4. 🔥 核心：不仅注入模板，还要强制开启该角色的美化开关
                 // 我们通过更新内存中的当前设置并保存到 extensionSettings 来实现
@@ -652,7 +666,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
 
                 // 调用 status_logic.js 里的保存函数存入全局/扩展设置
                 import("./scripts/status_logic.js").then((m) =>
-                  m.saveStatusSettings(currentSettings),
+                  isCurrent() && m.saveStatusSettings(currentSettings),
                 );
 
                 // 5. 立即同步到前端内存对象
@@ -682,6 +696,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
 
           try {
             // 这里不传参，让它按默认逻辑读取 (有卡读卡，没卡读全局)
+            if (!isCurrent()) return;
             await syncStatusToWorldBook();
             console.log("[Anima] 状态注入条目已同步");
           } catch (e) {
@@ -689,11 +704,13 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
           }
           try {
             // 自动将目前的聊天总结/知识库条目设置应用到当前聊天世界书
+            if (!isCurrent()) return;
             await syncRagSettingsToWorldbook();
             console.log("[Anima] RAG与知识库注入配置已自动同步至世界书");
           } catch (e) {
             console.warn("[Anima] RAG注入同步失败:", e);
           }
+          if (!isCurrent()) return;
           toastr.success("Anima 记忆系统已就绪!");
         }
 
@@ -701,7 +718,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
         let attempts = 0;
         const maxAttempts = 10;
 
-        const initCheckInterval = setInterval(() => {
+        initCheckInterval = setInterval(() => {
           attempts++;
 
           if (attempts === 1) {
@@ -724,7 +741,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
         }, 500);
 
         if (chatId) {
-          setTimeout(() => runSummarizationTask(), 2000);
+          initialSummaryTimer = setTimeout(() => runSummarizationTask(), 2000);
         }
       });
 
@@ -770,12 +787,11 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
         } catch (e) {
           console.error("[Anima] 处理聊天删除事件时出错:", e);
         }
+        const deletionGeneration = chatGeneration;
         setTimeout(() => {
-          // 1. 获取当前屏幕上的消息
-          const msgs = window.TavernHelper.getChatMessages(0); // 只看第0层
-
-          // 2. 检查是否为“刚创建的聊天”状态 (只有1条消息，且是AI发的，且是第0层)
-          if (msgs && msgs.length === 1 && !msgs[0].is_user) {
+          if (deletionGeneration !== chatGeneration) return;
+          const { chat, chatId } = SillyTavern.getContext();
+          if (chatId && chat.length === 1 && !chat[0].is_user && !chat[0].is_system) {
             console.log(
               "[Anima] ♻️ 检测到聊天删除后的新窗口，强制执行开场白同步...",
             );
@@ -1259,18 +1275,25 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
     menu.appendChild(container);
   }
 
+  // 缓存"自动探测成功"的插件根目录，避免每次加载依赖都遍历全部 <script>。
+  // 探测失败时仍每次重试，保持原有回退行为。
+  let cachedExtensionBasePath = null;
+
   /**
    * 获取当前插件的根目录路径
    * 基于 document.currentScript (如果同步加载) 或推断
    */
   function getExtensionBasePath() {
+    if (cachedExtensionBasePath) return cachedExtensionBasePath;
+
     // 1. 尝试在已加载的脚本中查找包含当前插件名的路径
     const scripts = document.querySelectorAll("script");
     const targetFolder = "Anima-Memory-System"; // <--- 这里必须匹配你的文件夹名
 
     for (const script of scripts) {
       if (script.src && script.src.includes(`/${targetFolder}/index.js`)) {
-        return script.src.replace("/index.js", "/");
+        cachedExtensionBasePath = script.src.replace("/index.js", "/");
+        return cachedExtensionBasePath;
       }
     }
 
@@ -1311,19 +1334,23 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
   async function startAnima() {
     console.log("[Anima] 正在启动...");
 
-    // 1. 加载依赖库
+    // 1. 加载依赖库（js-yaml 与 zod 相互独立，并行拉取以缩短启动等待）
     // 只有当 window 对象上没有这些库时才加载
+    const dependencyLoads = [];
     if (typeof window.jsyaml === "undefined") {
-      await loadLocalLibrary("lib/js-yaml.min.js");
+      dependencyLoads.push(loadLocalLibrary("lib/js-yaml.min.js"));
     } else {
       console.log("[Anima] js-yaml 已存在，跳过加载。");
     }
 
     if (typeof window.z === "undefined") {
-      await loadLocalLibrary("lib/zod.min.js");
+      dependencyLoads.push(loadLocalLibrary("lib/zod.min.js"));
     } else {
       console.log("[Anima] Zod 已存在，跳过加载。");
     }
+
+    // loadLocalLibrary 在 404 时也 resolve，因此这里不会因单个依赖失败而中断
+    await Promise.all(dependencyLoads);
 
     // 2. 初始化插件
     initPlugin();

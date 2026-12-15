@@ -788,6 +788,10 @@ export async function queryDual({
           errorDetail,
         );
 
+        if (e?.retryable === false) {
+          response = null;
+          break;
+        }
         if (attempt < maxAttempts) {
           await new Promise((r) => setTimeout(r, 1500)); // 静默等待1.5秒后重试
         } else {

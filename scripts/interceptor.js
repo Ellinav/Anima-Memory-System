@@ -362,7 +362,7 @@ export async function initInterceptor() {
         if (window.Swal) {
           const swalResult = await window.Swal.fire({
             title: "检索彻底失败",
-            html: `由于网络波动或后端异常，全部 3 次检索尝试均告失败。<br><br><span style="color:#ef4444;font-size:0.9em;">错误原因: ${errorMsg}</span><br><br>是否无视错误，<strong>跳过检索</strong>直接继续生成回复？`,
+            text: `检索失败：${errorMsg}。是否跳过检索，继续生成回复？`,
             icon: "error",
             showCancelButton: true,
             confirmButtonColor: "#3085d6",
@@ -374,7 +374,7 @@ export async function initInterceptor() {
         } else {
           // 兜底浏览器原生弹窗
           userWantsToContinue = window.confirm(
-            `【Anima RAG】全部 3 次检索尝试均告失败！\n错误: ${errorMsg}\n\n是否跳过检索，直接继续生成回复？\n\n[确定] 继续生成\n[取消] 中断生成`,
+            `【Anima RAG】检索失败。\n错误: ${errorMsg}\n\n是否跳过检索，直接继续生成回复？\n\n[确定] 继续生成\n[取消] 中断生成`,
           );
         }
 

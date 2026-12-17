@@ -1319,7 +1319,7 @@ import { defaultBeautifyTemplate } from "./config/default_beautify_template.js";
       console.log("[Anima] js-yaml 已存在，跳过加载。");
     }
 
-    if (typeof window.z === "undefined") {
+    if (!window.z && !window.Zod?.z) {
       await loadLocalLibrary("lib/zod.min.js");
     } else {
       console.log("[Anima] Zod 已存在，跳过加载。");

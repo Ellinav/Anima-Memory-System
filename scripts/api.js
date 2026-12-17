@@ -1092,7 +1092,6 @@ function bindLogic(type) {
               `测试成功! 返回相关性首位得分: ${firstScore}`,
               "Rerank 系统",
             );
-          console.log("[Anima] Rerank Test Result:", data);
         } else if (type === "rag") {
           const configPayload = {
             source: currentSource,
@@ -1124,7 +1123,6 @@ function bindLogic(type) {
           // 成功后的处理逻辑保持不变
           if (window.toastr)
             window.toastr.success(data.message, "RAG 连接成功");
-          console.log("[Anima] RAG Test Result:", data);
         }
 
         // ============================
@@ -1156,7 +1154,6 @@ function bindLogic(type) {
           }
         }
       } catch (e) {
-        console.error(`[Anima] Test Failed: ${e.message}`);
         let errorMsg = cleanErrorMessage(e.message || "未知错误");
         // 简单美化一下常见错误
         if (errorMsg.includes("401")) errorMsg = "401 鉴权失败 (请检查 Key)";
@@ -1282,7 +1279,6 @@ function bindLogic(type) {
           selectModel.value = models[0];
         }
       } catch (/** @type {any} */ e) {
-        console.error(`[Anima] Connect Error: ${e.message}`);
         let errorMsg = cleanErrorMessage(e.message || "未知错误");
         if (e.status === 403) errorMsg = "403 Forbidden: 检查 Key 或白名单";
         else if (e.responseText)
@@ -1465,10 +1461,6 @@ export async function generateText(
 
     const config = overrideConfig || getAnimaConfig().api[purpose];
 
-    // 🟢 2. 打印看看当前到底读到了什么配置
-    console.log(`[Anima Debug] 发起 ${purpose} 请求...`);
-    console.log(`[Anima Debug] 读到的配置:`, config);
-    console.log(`[Anima Debug] 传进来的消息:`, promptOrMessages);
 
     if (!config || !config.key) {
       if (config.source !== "openai" && config.source !== "google") {
@@ -1607,11 +1599,6 @@ export async function generateText(
         targetUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${methodAction}?key=${key}`;
       }
 
-      // 🔴 [DEBUG] 打印 Google 请求日志
-      console.log(
-        `[Anima Debug] Google Request:`,
-        JSON.parse(JSON.stringify({ url: targetUrl, body: requestBody })),
-      );
 
       try {
         throwIfAborted(signal);
@@ -1704,12 +1691,6 @@ export async function generateText(
                     if (chunkText) text += chunkText;
                   }
                 } catch (e) {
-                  console.warn(
-                    "[Anima Debug] 单行 JSON 解析失败:",
-                    e,
-                    "Line:",
-                    trimmed,
-                  );
                   throw new Error("内容不完整或解析错误");
                 }
               }
@@ -1800,10 +1781,6 @@ export async function generateText(
       };
 
       // 4. 发起原生 Fetch 请求
-      console.log(
-        "[Anima Debug] Backend Proxy Fetch to: ${endpoint}",
-        requestBody,
-      );
 
       try {
         throwIfAborted(signal);
@@ -1847,7 +1824,6 @@ export async function generateText(
           // 🔥【新增】优先检查厂商返回的错误信息
           // 很多中转站或 API 会返回 200 OK 但 body 里包含 error
           if (data.error) {
-            console.error("[Anima] API Error Details:", data.error);
             const errorMsg = cleanErrorMessage(data.error);
             throw new Error(`API 业务错误: ${errorMsg}`);
           }
@@ -1861,10 +1837,6 @@ export async function generateText(
 
           // 🔥 2. HTTP 200 但内容为空的处理
           if (!content) {
-            console.warn(
-              "[Anima] Empty Content. Full Response:",
-              JSON.stringify(data, null, 2),
-            );
 
             // 交给调用方统一展示错误，避免同一个 API 错误弹出多次。
             throw new Error("回复内容为空");
@@ -1932,21 +1904,10 @@ export async function generateText(
         if (!fullText) throw new Error("回复内容为空");
         return fullText;
       } catch (error) {
-        if (error?.name === "AbortError") throw error;
-        console.error("[Anima] Direct API Error Details:", error);
         throw error;
       }
     }
   } catch (error) {
-    if (error?.name === "AbortError") {
-      throw error;
-    }
-
-    // 🟢 3. 捕捉真正的错误原因并打印到 F12
-    console.error(
-      `[Anima 崩溃现场] generateText 在处理 ${purpose} 时炸了:`,
-      error.message,
-    );
     throw error; // 继续向上抛出
   }
 }

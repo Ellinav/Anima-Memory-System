@@ -6,7 +6,7 @@ import { createRenderContext, getContextData } from "./utils.js";
  */
 export function validateStatusData(newData, oldData) {
   // 1. 获取全局库 (延迟获取，防止加载顺序问题)
-  const z = window.z;
+  const z = window.z ?? window.Zod?.z;
   const _ = window._;
 
   if (!z || !_) {
@@ -300,8 +300,9 @@ export function createAutoNumberSchema(path, options, oldData, _) {
     return finalVal;
   };
 
-  return window.z.preprocess(
+  const z = window.z ?? window.Zod?.z;
+  return z.preprocess(
     preprocessor,
-    window.z.number().transform(transformer),
+    z.number().transform(transformer),
   );
 }

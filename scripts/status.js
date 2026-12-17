@@ -2641,9 +2641,9 @@ function initZodModule() {
         $log.scrollTop($log[0].scrollHeight);
       };
 
-      const z = window.z;
+      const z = window.z ?? window.Zod?.z;
       if (!z) {
-        log("严重错误: 无法找到 window.z 对象。", "error");
+        log("严重错误: 无法加载 Zod。", "error");
         return;
       }
 

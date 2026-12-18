@@ -176,6 +176,11 @@ function validateWithUI(newData, oldData, rules, z, _) {
     }
   });
 
+  // createRenderContext 浅拷贝顶层，根字段的修正不会随嵌套引用自动写回。
+  // 只同步已有数据字段，避免把渲染别名存到消息里。
+  for (const key of Object.keys(result)) {
+    if (key !== "_user" && key !== "_char") result[key] = contextResult[key];
+  }
   return result;
 }
 
